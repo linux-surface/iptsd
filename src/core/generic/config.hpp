@@ -29,11 +29,13 @@ public:
 	bool touchscreen_disable_on_palm = false;
 	bool touchscreen_disable_on_stylus = false;
 	f64 touchscreen_overshoot = 0.5;
+	usize touchscreen_min_contact_frames = 0;
 
 	// [Touchpad]
 	bool touchpad_disable = false;
 	bool touchpad_disable_on_palm = false;
 	f64 touchpad_overshoot = 0.5;
+	usize touchpad_min_contact_frames = 0;
 
 	// [Contacts]
 	std::string contacts_neutral = "mode";
@@ -46,6 +48,7 @@ public:
 	f64 contacts_position_thresh_max = 2;
 	f64 contacts_orientation_thresh_min = 1;
 	f64 contacts_orientation_thresh_max = 15;
+	f64 contacts_lift_thresh = 0;
 	f64 contacts_size_min = 0.2;
 	f64 contacts_size_max = 2;
 	f64 contacts_aspect_min = 1;
@@ -129,6 +132,9 @@ public:
 			this->contacts_orientation_thresh_min / 180,
 			this->contacts_orientation_thresh_max / 180,
 		};
+
+		if (this->contacts_lift_thresh > 0)
+			config.stability.lift_threshold = this->contacts_lift_thresh;
 
 		return config;
 	}

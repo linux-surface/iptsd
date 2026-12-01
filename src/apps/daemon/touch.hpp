@@ -19,6 +19,7 @@
 #include <algorithm>
 #include <cmath>
 #include <iterator>
+#include <map>
 #include <memory>
 #include <optional>
 #include <set>
@@ -52,6 +53,15 @@ private:
 
 	// Whether all inputs will be lifted once a palm is registered.
 	bool m_disable_on_palm = false;
+
+	// How many consecutive frames a contact must be present before it is reported.
+	usize m_min_contact_frames = 0;
+
+	// For every contact, how many consecutive frames it has been present.
+	std::map<usize, usize> m_frames {};
+
+	// How many contacts in the current frame have been present for m_min_contact_frames.
+	usize m_reported = 0;
 
 	// The indices of the contacts in the current frame.
 	std::set<usize> m_current {};
@@ -99,11 +109,13 @@ public:
 
 			m_overshoot = config.touchpad_overshoot;
 			m_disable_on_palm = config.touchpad_disable_on_palm;
+			m_min_contact_frames = config.touchpad_min_contact_frames;
 		} else {
 			m_uinput->set_propbit(INPUT_PROP_DIRECT);
 
 			m_overshoot = config.touchscreen_overshoot;
 			m_disable_on_palm = config.touchscreen_disable_on_palm;
+			m_min_contact_frames = config.touchscreen_min_contact_frames;
 		}
 
 		const f64 diag = std::hypot(config.width, config.height);
@@ -236,6 +248,17 @@ private:
 		                    m_current.cbegin(),
 		                    m_current.cend(),
 		                    std::inserter(m_lift, m_lift.begin()));
+
+		// Count for how many consecutive frames every contact has been present
+		for (const usize &index : m_lift)
+			m_frames.erase(index);
+
+		m_reported = 0;
+
+		for (const usize &index : m_current) {
+			if (++m_frames[index] >= m_min_contact_frames)
+				m_reported++;
+		}
 	}
 
 	/*!
@@ -277,15 +300,23 @@ private:
 			if (!contact.stable.value_or(true))
 				continue;
 
+			// Ignore contacts that haven't been present for long enough
+			if (m_frames[index] < m_min_contact_frames)
+				continue;
+
 			// Check if the contact is too far outside of the screen.
 			bool lift = !contact.valid.value_or(true);
 			lift |= contact.mean.x() < -ox || contact.mean.x() > (ox + 1);
 			lift |= contact.mean.y() < -oy || contact.mean.y() > (oy + 1);
 
-			if (!lift)
+			if (!lift) {
 				this->emit_multitouch(contact);
-			else
+			} else {
 				this->lift_multitouch(index);
+
+				// If the contact comes back, it has to requalify like a new one
+				m_frames[index] = 0;
+			}
 
 			// If this is the selected singletouch contact, emit a singletouch event.
 			if (m_single_index != index)
@@ -445,11 +476,11 @@ private:
 		m_uinput->emit(EV_KEY, BTN_TOUCH, 1);
 
 		if (m_info.is_touchpad()) {
-			m_uinput->emit(EV_KEY, BTN_TOOL_FINGER, m_current.size() == 1 ? 1 : 0);
-			m_uinput->emit(EV_KEY, BTN_TOOL_DOUBLETAP, m_current.size() == 2 ? 1 : 0);
-			m_uinput->emit(EV_KEY, BTN_TOOL_TRIPLETAP, m_current.size() == 3 ? 1 : 0);
-			m_uinput->emit(EV_KEY, BTN_TOOL_QUADTAP, m_current.size() == 4 ? 1 : 0);
-			m_uinput->emit(EV_KEY, BTN_TOOL_QUINTTAP, m_current.size() >= 5 ? 1 : 0);
+			m_uinput->emit(EV_KEY, BTN_TOOL_FINGER, m_reported == 1 ? 1 : 0);
+			m_uinput->emit(EV_KEY, BTN_TOOL_DOUBLETAP, m_reported == 2 ? 1 : 0);
+			m_uinput->emit(EV_KEY, BTN_TOOL_TRIPLETAP, m_reported == 3 ? 1 : 0);
+			m_uinput->emit(EV_KEY, BTN_TOOL_QUADTAP, m_reported == 4 ? 1 : 0);
+			m_uinput->emit(EV_KEY, BTN_TOOL_QUINTTAP, m_reported >= 5 ? 1 : 0);
 		}
 
 		m_uinput->emit(EV_ABS, ABS_X, x);

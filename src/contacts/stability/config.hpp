@@ -31,6 +31,12 @@ public:
 	 * exceed.
 	 */
 	std::optional<Vector2<T>> orientation_threshold = std::nullopt;
+
+	/*
+	 * A contact counts as lifting while its amplitude is dropping and below this fraction
+	 * of its peak. A lifting contact can slow down, but not speed up or change direction.
+	 */
+	std::optional<T> lift_threshold = std::nullopt;
 };
 
 } // namespace iptsd::contacts::stability
