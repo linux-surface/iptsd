@@ -58,6 +58,11 @@ public:
 	 */
 	std::optional<bool> stable = std::nullopt;
 
+	/*
+	 * The signal strength of the contact (amplitude of the fitted gaussian).
+	 */
+	T amplitude = casts::to<T>(0);
+
 public:
 	static std::optional<Contact<T>> find_in_frame(const usize index,
 	                                               const std::vector<Contact<T>> &frame)
