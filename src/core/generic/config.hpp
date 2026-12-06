@@ -46,6 +46,7 @@ public:
 	f64 contacts_position_thresh_max = 2;
 	f64 contacts_orientation_thresh_min = 1;
 	f64 contacts_orientation_thresh_max = 15;
+	f64 contacts_lift_thresh = 0;
 	f64 contacts_size_min = 0.2;
 	f64 contacts_size_max = 2;
 	f64 contacts_aspect_min = 1;
@@ -129,6 +130,9 @@ public:
 			this->contacts_orientation_thresh_min / 180,
 			this->contacts_orientation_thresh_max / 180,
 		};
+
+		if (this->contacts_lift_thresh > 0)
+			config.stability.lift_threshold = this->contacts_lift_thresh;
 
 		return config;
 	}

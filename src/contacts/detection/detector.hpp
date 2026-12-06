@@ -225,6 +225,8 @@ public:
 				gsl::narrow_cast<T>(orientation),
 				m_config.normalize,
 			});
+
+			contacts.back().amplitude = gsl::narrow_cast<T>(p.scale);
 		}
 	}
 };

@@ -13,6 +13,7 @@
 
 #include <algorithm>
 #include <iterator>
+#include <map>
 #include <type_traits>
 #include <vector>
 
@@ -29,6 +30,17 @@ private:
 	// The last frame.
 	std::vector<Contact<T>> m_last {};
 
+	struct LiftState {
+		// The highest amplitude the contact has reached.
+		T peak {};
+
+		// The last non-zero movement of the contact.
+		Vector2<T> move;
+	};
+
+	// The lift detection state of every contact.
+	std::map<usize, LiftState> m_lift {};
+
 public:
 	explicit Stabilizer(Config<T> config) : m_config {std::move(config)} {};
 
@@ -38,6 +50,7 @@ public:
 	void reset()
 	{
 		m_last.clear();
+		m_lift.clear();
 	}
 
 	/*!
@@ -63,7 +76,7 @@ private:
 	 *
 	 * @param[in,out] contact The contact to stabilize.
 	 */
-	void stabilize_contact(Contact<T> &contact) const
+	void stabilize_contact(Contact<T> &contact)
 	{
 		// Contacts that can't be tracked can't be stabilized.
 		if (!contact.index.has_value())
@@ -74,10 +87,15 @@ private:
 		const usize index = contact.index.value();
 		const auto wrapper = Contact<T>::find_in_frame(index, m_last);
 
-		if (!wrapper.has_value())
+		if (!wrapper.has_value()) {
+			m_lift[index] = {contact.amplitude, Vector2<T>::Zero()};
 			return;
+		}
 
 		const Contact<T> &last = wrapper.value();
+
+		if (m_config.lift_threshold.has_value())
+			this->stabilize_lift(index, contact, last);
 
 		if (m_config.size_threshold.has_value())
 			this->stabilize_size(contact, last);
@@ -87,6 +105,61 @@ private:
 
 		if (m_config.orientation_threshold.has_value())
 			this->stabilize_orientation(contact, last);
+
+		if (m_config.lift_threshold.has_value()) {
+			LiftState &state = m_lift[index];
+			const Vector2<T> move = contact.mean - last.mean;
+
+			state.peak = std::max(state.peak, contact.amplitude);
+
+			if (!move.isZero())
+				state.move = move;
+		}
+	}
+
+	/*!
+	 * Stops a lifting contact from speeding up or changing direction.
+	 *
+	 * As a finger lifts off, its signal fades and its center moves. Without this, that
+	 * shows up as a jump right before the lift.
+	 *
+	 * @param[in] index The index of the contact.
+	 * @param[in,out] current The contact to stabilize.
+	 * @param[in] last The contact to compare against.
+	 */
+	void stabilize_lift(const usize index, Contact<T> &current, const Contact<T> &last) const
+	{
+		if (!m_config.lift_threshold.has_value())
+			return;
+
+		const auto it = m_lift.find(index);
+
+		if (it == m_lift.cend())
+			return;
+
+		const LiftState &state = it->second;
+		const T threshold = m_config.lift_threshold.value();
+
+		const bool falling = current.amplitude < last.amplitude;
+		const bool weak = current.amplitude < state.peak * threshold;
+
+		if (!falling || !weak)
+			return;
+
+		const Vector2<T> delta = current.mean - last.mean;
+
+		// Don't allow changing direction, or starting to move.
+		if (state.move.isZero() || delta.dot(state.move) <= 0) {
+			current.mean = last.mean;
+			return;
+		}
+
+		// Don't allow speeding up.
+		const T length = std::hypot(delta.x(), delta.y());
+		const T limit = std::hypot(state.move.x(), state.move.y());
+
+		if (length > limit)
+			current.mean = last.mean + (delta * (limit / length));
 	}
 
 	/*!
