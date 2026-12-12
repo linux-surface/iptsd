@@ -81,8 +81,10 @@ protected:
 		if (!m_stylus.has_value())
 			return;
 
+		// Only disable the touchscreen if the stylus is actually in proximity.
+		// Samples without proximity must not reset the touch state.
 		if (m_config.touchscreen_disable_on_stylus && m_touch.has_value() &&
-		    m_touch->enabled())
+		    m_touch->enabled() && stylus.proximity)
 			m_touch->disable();
 
 		m_stylus->update(stylus);
