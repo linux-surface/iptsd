@@ -1,0 +1,107 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0-or-later
+"""Privileged helper of the iptsd settings prototype.
+
+Writes /etc/iptsd.d/99-settings-app.conf from validated Section.Key=value arguments and
+restarts iptsd. Meant to be run through pkexec. Prototype: a real installation must put
+this script and its module into a root-owned directory and ship a polkit policy for it.
+
+usage: iptsd-settings-helper [--no-restart] Section.Key=value ...
+       iptsd-settings-helper [--no-restart] --reset
+"""
+
+import argparse
+import os
+import subprocess
+import sys
+import tempfile
+import time
+
+# Running as root: don't leave root-owned __pycache__ directories in the source tree.
+sys.dont_write_bytecode = True
+
+from iptsd_settings_common import DROPIN_NAME, parse_assignment, render_dropin
+
+
+def run(*cmd):
+    return subprocess.run(cmd, capture_output=True, text=True, check=False)
+
+
+def active_units():
+    out = run("systemctl", "list-units", "--state=active", "--no-legend", "--plain", "iptsd@*.service")
+    return [line.split()[0] for line in out.stdout.splitlines() if line.strip()]
+
+
+def restart_iptsd():
+    """Restarts iptsd.
+
+    The device node (hidrawN) can change when iptsd closes the device, in which case udev
+    starts a new unit for the new node. Restarting the old unit would therefore fail, so the
+    units are stopped and udev is asked to start them again if it did not do so by itself.
+    """
+    units = active_units()
+    if not units:
+        return
+
+    run("systemctl", "stop", *units)
+
+    for _ in range(6):
+        time.sleep(1)
+        if active_units():
+            return
+
+    run("udevadm", "trigger", "--action=add", "--subsystem-match=hidraw")
+
+    for _ in range(6):
+        time.sleep(1)
+        if active_units():
+            return
+
+    print("iptsd did not come back up; check 'systemctl status iptsd@*'", file=sys.stderr)
+    sys.exit(3)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("assignments", nargs="*", metavar="Section.Key=value")
+    parser.add_argument("--reset", action="store_true", help="remove the drop-in again")
+    parser.add_argument("--no-restart", action="store_true")
+    parser.add_argument("--etc", default="/etc", help="only allowed when not running as root")
+    args = parser.parse_args()
+
+    if args.etc != "/etc" and os.geteuid() == 0:
+        parser.error("--etc is not allowed when running as root")
+
+    if args.reset == bool(args.assignments):
+        parser.error("give either --reset or at least one Section.Key=value")
+
+    try:
+        assignments = [parse_assignment(a) for a in args.assignments]
+    except ValueError as err:
+        print(f"iptsd-settings-helper: {err}", file=sys.stderr)
+        return 2
+
+    directory = os.path.join(args.etc, "iptsd.d")
+    target = os.path.join(directory, DROPIN_NAME)
+
+    if args.reset:
+        try:
+            os.unlink(target)
+        except FileNotFoundError:
+            pass
+    else:
+        os.makedirs(directory, exist_ok=True)
+        fd, tmp = tempfile.mkstemp(dir=directory, prefix=".settings-")
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(render_dropin(assignments))
+        os.chmod(tmp, 0o644)
+        os.replace(tmp, target)
+
+    if not args.no_restart:
+        restart_iptsd()
+
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

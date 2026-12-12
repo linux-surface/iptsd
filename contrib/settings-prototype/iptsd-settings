@@ -1,0 +1,207 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0-or-later
+"""Prototype of a settings app for the iptsd touchscreen options (GTK 4 / libadwaita)."""
+
+import os
+import sys
+
+import gi
+
+gi.require_version("Gtk", "4.0")
+gi.require_version("Adw", "1")
+
+from gi.repository import Adw, Gio, GLib, Gtk  # noqa: E402
+
+import iptsd_settings_common as common  # noqa: E402
+
+APP_ID = "org.linux_surface.iptsd.Settings"
+HERE = os.path.dirname(os.path.realpath(__file__))
+HELPER = os.environ.get("IPTSD_SETTINGS_HELPER", os.path.join(HERE, "iptsd-settings-helper"))
+ETC = os.environ.get("IPTSD_SETTINGS_ETC", "/etc")
+
+
+class SettingsWindow(Adw.ApplicationWindow):
+    def __init__(self, **kwargs):
+        super().__init__(title="Pen & Touch", default_width=560, default_height=640, **kwargs)
+
+        self._rows = {}
+        self._loading = True
+
+        self.apply_button = Gtk.Button(label="Apply", css_classes=["suggested-action"])
+        self.apply_button.connect("clicked", lambda *_: self.apply())
+
+        self.reset_button = Gtk.Button(label="Defaults")
+        self.reset_button.set_tooltip_text("Remove the settings made by this app")
+        self.reset_button.connect("clicked", lambda *_: self.reset())
+
+        header = Adw.HeaderBar()
+        header.pack_start(self.reset_button)
+        header.pack_end(self.apply_button)
+
+        page = Adw.PreferencesPage()
+        page.add(self._build_group(
+            "Palm rejection",
+            "Ignore touch input while a palm rests on the screen, for example while writing.",
+            [
+                ("Touchscreen", "DisableOnPalm", "Ignore touch when a palm is detected", None),
+                ("Touchscreen", "DisableOnPalmHoldoff", "Hold-off after the last palm",
+                 "Keeps ignoring touch for this long (ms), so a moving palm that is "
+                 "briefly lost does not draw stray points."),
+            ],
+        ))
+        page.add(self._build_group(
+            "Stylus",
+            "Also ignoring touch whenever the pen is near the screen prevents using pen "
+            "and touch together, for example panning the canvas with a finger.",
+            [
+                ("Touchscreen", "DisableOnStylus", "Ignore touch while the pen is near", None),
+                ("Touchscreen", "DisableOnStylusHoldoff", "Hold-off after the pen leaves",
+                 "Keeps ignoring touch for this long (ms) after the pen was last seen."),
+            ],
+        ))
+
+        note_group = Adw.PreferencesGroup()
+        self.note = Gtk.Label(
+            wrap=True, xalign=0, css_classes=["dim-label", "caption"],
+            label="Applying restarts the touch daemon. Touch and pen input are "
+                  "unavailable for a few seconds. Administrator rights are required.",
+        )
+        note_group.add(self.note)
+        page.add(note_group)
+
+        self.toasts = Adw.ToastOverlay(child=page)
+
+        view = Adw.ToolbarView(content=self.toasts)
+        view.add_top_bar(header)
+        self.set_content(view)
+
+        self.load()
+
+    def _build_group(self, title, description, options):
+        group = Adw.PreferencesGroup(title=title, description=description)
+
+        for section, key, label, subtitle in options:
+            kind = next(k for s, n, k in common.OPTIONS if (s, n) == (section, key))
+
+            if kind == "bool":
+                row = Adw.SwitchRow(title=label)
+                row.connect("notify::active", self._changed)
+            else:
+                row = Adw.SpinRow.new_with_range(common.MS_MIN, common.MS_MAX, 10)
+                row.set_title(label)
+                row.connect("notify::value", self._changed)
+
+            if subtitle:
+                row.set_subtitle(subtitle)
+
+            self._rows[(section, key)] = row
+            group.add(row)
+
+        return group
+
+    def load(self):
+        self._loading = True
+        effective = common.read_effective(ETC)
+
+        for (section, key), row in self._rows.items():
+            value, _source = effective[(section, key)]
+            if isinstance(row, Adw.SwitchRow):
+                row.set_active(value == "true")
+            else:
+                row.set_value(int(value))
+
+        self._update_sensitivity()
+        self._loading = False
+        self.apply_button.set_sensitive(False)
+        self.reset_button.set_sensitive(
+            os.path.exists(os.path.join(ETC, "iptsd.d", common.DROPIN_NAME))
+        )
+
+    def _update_sensitivity(self):
+        for toggle, holdoff in (("DisableOnPalm", "DisableOnPalmHoldoff"),
+                                ("DisableOnStylus", "DisableOnStylusHoldoff")):
+            self._rows[("Touchscreen", holdoff)].set_sensitive(
+                self._rows[("Touchscreen", toggle)].get_active()
+            )
+
+    def _changed(self, *_):
+        if self._loading:
+            return
+        self._update_sensitivity()
+        self.apply_button.set_sensitive(True)
+
+    def _assignments(self):
+        args = []
+        for (section, key), row in self._rows.items():
+            if isinstance(row, Adw.SwitchRow):
+                value = "true" if row.get_active() else "false"
+            else:
+                value = str(int(row.get_value()))
+            args.append(f"{common.qualified(section, key)}={value}")
+        return args
+
+    def apply(self):
+        self._run_helper(self._assignments())
+
+    def reset(self):
+        self._run_helper(["--reset"])
+
+    def _run_helper(self, args):
+        self.set_sensitive(False)
+
+        try:
+            proc = Gio.Subprocess.new(
+                ["pkexec", HELPER, *args],
+                Gio.SubprocessFlags.STDERR_PIPE | Gio.SubprocessFlags.STDOUT_PIPE,
+            )
+        except GLib.Error as err:
+            self._finished(f"Could not start pkexec: {err.message}")
+            return
+
+        proc.communicate_utf8_async(None, None, self._on_helper_done)
+
+    def _on_helper_done(self, proc, result):
+        try:
+            _ok, _out, err = proc.communicate_utf8_finish(result)
+        except GLib.Error as exc:
+            self._finished(f"Failed: {exc.message}")
+            return
+
+        status = proc.get_exit_status()
+        if status == 0:
+            self._finished(None)
+        elif status in (126, 127):
+            self._finished("Authentication was cancelled or failed.")
+        else:
+            detail = (err or "").strip().splitlines()
+            self._finished("Applying failed: " + (detail[-1] if detail else f"exit code {status}"))
+
+    def _finished(self, error):
+        self.set_sensitive(True)
+        self.load()
+        self.toasts.add_toast(Adw.Toast(title=error or "Settings applied", timeout=4))
+
+
+class App(Adw.Application):
+    def __init__(self, selftest=False):
+        super().__init__(application_id=APP_ID, flags=Gio.ApplicationFlags.NON_UNIQUE)
+        self._selftest = selftest
+
+    def do_activate(self):
+        window = SettingsWindow(application=self)
+        window.present()
+
+        if self._selftest:
+            def check():
+                values = {k: (r.get_active() if isinstance(r, Adw.SwitchRow) else r.get_value())
+                          for k, r in window._rows.items()}
+                print("selftest ok:", values)
+                self.quit()
+                return GLib.SOURCE_REMOVE
+
+            GLib.timeout_add(800, check)
+
+
+if __name__ == "__main__":
+    args = [a for a in sys.argv[1:] if a != "--selftest"]
+    sys.exit(App(selftest="--selftest" in sys.argv).run([sys.argv[0], *args]))

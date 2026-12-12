@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Pen & Touch
+Comment=Configure palm and stylus rejection of the iptsd touchscreen daemon
+Exec=iptsd-settings
+Icon=input-tablet-symbolic
+Terminal=false
+Categories=GNOME;GTK;Settings;HardwareSettings;
+Keywords=touchscreen;stylus;pen;palm;iptsd;surface;
