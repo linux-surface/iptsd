@@ -154,11 +154,14 @@ private:
 
 		this->get(ini, "Touchscreen", "Disable", m_config.touchscreen_disable);
 		this->get(ini, "Touchscreen", "DisableOnPalm", m_config.touchscreen_disable_on_palm);
+		this->get(ini, "Touchscreen", "DisableOnPalmHoldoff", m_config.touchscreen_disable_on_palm_holdoff);
 		this->get(ini, "Touchscreen", "DisableOnStylus", m_config.touchscreen_disable_on_stylus);
+		this->get(ini, "Touchscreen", "DisableOnStylusHoldoff", m_config.touchscreen_disable_on_stylus_holdoff);
 		this->get(ini, "Touchscreen", "Overshoot", m_config.touchscreen_overshoot);
 
 		this->get(ini, "Touchpad", "Disable", m_config.touchpad_disable);
 		this->get(ini, "Touchpad", "DisableOnPalm", m_config.touchpad_disable_on_palm);
+		this->get(ini, "Touchpad", "DisableOnPalmHoldoff", m_config.touchpad_disable_on_palm_holdoff);
 		this->get(ini, "Touchpad", "Overshoot", m_config.touchpad_overshoot);
 
 		this->get(ini, "Contacts", "Neutral", m_config.contacts_neutral);
