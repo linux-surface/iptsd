@@ -28,6 +28,7 @@ public:
 	bool touchscreen_disable = false;
 	bool touchscreen_disable_on_palm = false;
 	bool touchscreen_disable_on_stylus = false;
+	f64 touchscreen_disable_on_stylus_holdoff = 0;
 	f64 touchscreen_overshoot = 0.5;
 
 	// [Touchpad]

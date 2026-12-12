@@ -15,6 +15,7 @@
 
 #include <spdlog/spdlog.h>
 
+#include <chrono>
 #include <vector>
 
 namespace iptsd::apps::daemon {
@@ -26,6 +27,9 @@ private:
 
 	// The stylus device.
 	std::optional<StylusDevice> m_stylus = std::nullopt;
+
+	// The last time the stylus was seen in proximity.
+	std::chrono::steady_clock::time_point m_last_proximity {};
 
 public:
 	Daemon(const core::Config &config, const core::DeviceInfo &info)
@@ -62,7 +66,7 @@ protected:
 
 		// Enable the touchscreen if it was disabled by a stylus that is no longer active.
 		if (m_config.touchscreen_disable_on_stylus && m_stylus.has_value() &&
-		    !m_stylus->active() && !m_touch->enabled())
+		    !m_stylus->active() && !m_touch->enabled() && this->holdoff_elapsed())
 			m_touch->enable();
 
 		m_touch->update(contacts);
@@ -83,11 +87,34 @@ protected:
 
 		// Only disable the touchscreen if the stylus is actually in proximity.
 		// Samples without proximity must not reset the touch state.
+		if (stylus.proximity)
+			m_last_proximity = std::chrono::steady_clock::now();
+
 		if (m_config.touchscreen_disable_on_stylus && m_touch.has_value() &&
 		    m_touch->enabled() && stylus.proximity)
 			m_touch->disable();
 
 		m_stylus->update(stylus);
+	}
+
+private:
+	/*!
+	 * Checks if enough time has passed since the stylus left proximity,
+	 * so that the touchscreen can safely be enabled again.
+	 *
+	 * @return true if the configured holdoff has elapsed.
+	 */
+	[[nodiscard]] bool holdoff_elapsed() const
+	{
+		const f64 holdoff = m_config.touchscreen_disable_on_stylus_holdoff;
+
+		if (holdoff <= 0)
+			return true;
+
+		const std::chrono::duration<f64, std::milli> elapsed =
+			std::chrono::steady_clock::now() - m_last_proximity;
+
+		return elapsed.count() >= holdoff;
 	}
 };
 
