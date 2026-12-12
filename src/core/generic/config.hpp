@@ -26,7 +26,7 @@ public:
 
 	// [Touchscreen]
 	bool touchscreen_disable = false;
-	bool touchscreen_disable_on_palm = false;
+	bool touchscreen_disable_on_palm = true;
 	f64 touchscreen_disable_on_palm_holdoff = 300;
 	bool touchscreen_disable_on_stylus = false;
 	f64 touchscreen_disable_on_stylus_holdoff = 200;
