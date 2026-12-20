@@ -5,13 +5,12 @@
 
 #include <common/error.hpp>
 #include <common/types.hpp>
-#include <core/generic/application.hpp>
-#include <core/generic/config.hpp>
-#include <core/generic/device.hpp>
+#include <core/linux/device/sysfs.hpp>
 #include <ipts/device.hpp>
 
-#include <gsl/gsl>
-
+#include <filesystem>
+#include <memory>
+#include <optional>
 #include <string_view>
 
 namespace iptsd::apps::check {
@@ -33,20 +32,34 @@ inline std::string_view format_as(CheckError err)
 
 } // namespace impl
 
-class Check : public core::Application {
-public:
-	using Error = impl::CheckError;
+using Error = impl::CheckError;
 
-public:
-	Check(const core::Config &config,
-	      const core::DeviceInfo &info,
-	      std::optional<ipts::Device::Type> type)
-		: core::Application(config, info)
-	{
-		if (type.has_value() && info.type != type.value())
-			throw common::Error<Error::WrongDeviceType> {};
-	}
-};
+/*!
+ * Checks if a hidraw device node belongs to an IPTS device.
+ *
+ * This only looks at the HID descriptor and the IDs that the kernel exposes via sysfs.
+ * It does not open the device node and does not communicate with the device, so it
+ * cannot block on a device that does not respond. This is important because it runs
+ * from a udev rule for every hidraw device in the system.
+ *
+ * @param[in] path The path to the hidraw device node.
+ * @param[in] type The type of device to look for, or any type if not set.
+ * @return The type of the IPTS device.
+ */
+inline ipts::Device::Type check(const std::filesystem::path &path,
+                                const std::optional<ipts::Device::Type> type)
+{
+	const auto device = std::make_shared<core::linux::device::Sysfs>(path);
+
+	// Throws if the device is not an IPTS device.
+	const ipts::Device ipts {device};
+	const ipts::Device::Type actual = ipts.type();
+
+	if (type.has_value() && actual != type.value())
+		throw common::Error<Error::WrongDeviceType> {};
+
+	return actual;
+}
 
 } // namespace iptsd::apps::check
 
