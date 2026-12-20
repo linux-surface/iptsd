@@ -2,11 +2,7 @@
 
 #include "check.hpp"
 
-#include <common/error.hpp>
 #include <common/types.hpp>
-#include <core/generic/application.hpp>
-#include <core/linux/device/hidraw.hpp>
-#include <core/linux/runner.hpp>
 #include <ipts/device.hpp>
 
 #include <CLI/CLI.hpp>
@@ -55,13 +51,13 @@ int run(const int argc, const char *const *argv)
 
 	const std::optional<ipts::Device::Type> target_type = type_map.at(type);
 
-	/*
-	 * Create a dummy application that reads from the device.
-	 * If the device is not an IPTS device, this will fail and throw an exception.
-	 */
-	const core::linux::Runner<Check, core::linux::device::Hidraw> check {path, target_type};
+	// If the device is not an IPTS device (of the requested type), this will throw.
+	const ipts::Device::Type actual = check(path, target_type);
 
-	spdlog::info("{} is an IPTS device!", path.string());
+	spdlog::info("{} is an IPTS {}!",
+	             path.string(),
+	             actual == ipts::Device::Type::Touchpad ? "touchpad" : "touchscreen");
+
 	return 0;
 }
 
