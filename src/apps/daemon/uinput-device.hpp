@@ -165,6 +165,12 @@ public:
 		// NOLINTNEXTLINE(cppcoreguidelines-pro-bounds-array-to-pointer-decay)
 		name.copy(setup.name, name.length(), 0);
 
+		// Give all virtual devices of one controller the same, non-empty physical path.
+		// libinput builds its device groups from it, and only pairs a stylus with the
+		// touchscreen of the same group for touch arbitration.
+		const std::string phys = fmt::format("iptsd/{:04x}:{:04x}", m_vendor, m_product);
+		syscalls::ioctl(m_fd, UI_SET_PHYS, phys.c_str());
+
 		syscalls::ioctl(m_fd, UI_DEV_SETUP, &setup);
 		syscalls::ioctl(m_fd, UI_DEV_CREATE);
 	}
