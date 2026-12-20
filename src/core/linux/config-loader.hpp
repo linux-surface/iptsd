@@ -171,6 +171,7 @@ private:
 		this->get(ini, "Contacts", "PositionThresholdMax", m_config.contacts_position_thresh_max);
 		this->get(ini, "Contacts", "OrientationThresholdMin", m_config.contacts_orientation_thresh_min);
 		this->get(ini, "Contacts", "OrientationThresholdMax", m_config.contacts_orientation_thresh_max);
+		this->get(ini, "Contacts", "LiftThreshold", m_config.contacts_lift_thresh);
 		this->get(ini, "Contacts", "SizeMin", m_config.contacts_size_min);
 		this->get(ini, "Contacts", "SizeMax", m_config.contacts_size_max);
 		this->get(ini, "Contacts", "AspectMin", m_config.contacts_aspect_min);

@@ -31,6 +31,11 @@ public:
 	 * exceed.
 	 */
 	std::optional<Vector2<T>> orientation_threshold = std::nullopt;
+
+	/*
+	 * The fraction of its peak amplitude below which a fading contact counts as lifting.
+	 */
+	std::optional<T> lift_threshold = std::nullopt;
 };
 
 } // namespace iptsd::contacts::stability

@@ -265,7 +265,12 @@ private:
 	 */
 	void process(const std::vector<contacts::Contact<f64>> &contacts)
 	{
-		bool reset_singletouch = true;
+		// The selected singletouch contact, and the first other one, if they were emitted.
+		const contacts::Contact<f64> *single = nullptr;
+		const contacts::Contact<f64> *other = nullptr;
+
+		// Whether the selected singletouch contact is still down, but unstable.
+		bool hold = false;
 
 		const f64 ox = m_overshoot / m_config.width;
 		const f64 oy = m_overshoot / m_config.height;
@@ -278,52 +283,45 @@ private:
 			const usize index = contact.index.value();
 
 			// Ignore unstable changes
-			if (!contact.stable.value_or(true))
+			if (!contact.stable.value_or(true)) {
+				hold |= index == m_single_index;
 				continue;
+			}
 
 			// Check if the contact is too far outside of the screen.
 			bool lift = !contact.valid.value_or(true);
 			lift |= contact.mean.x() < -ox || contact.mean.x() > (ox + 1);
 			lift |= contact.mean.y() < -oy || contact.mean.y() > (oy + 1);
 
-			if (!lift)
-				this->emit_multitouch(contact);
-			else
+			if (lift) {
 				this->lift_multitouch(index);
-
-			// If this is the selected singletouch contact, emit a singletouch event.
-			if (m_single_index != index)
 				continue;
-
-			if (!lift) {
-				this->emit_singletouch(contact);
-				reset_singletouch = false;
 			}
+
+			this->emit_multitouch(contact);
+
+			if (index == m_single_index)
+				single = &contact;
+			else if (other == nullptr)
+				other = &contact;
 		}
 
 		for (const usize &index : m_lift)
 			this->lift_multitouch(index);
 
-		if (reset_singletouch) {
+		if (hold)
+			return;
+
+		// If the singletouch contact is gone, hand over to another one in the same frame.
+		// Lifting first would report no fingers for a frame while one is still down.
+		if (single == nullptr)
+			single = other;
+
+		if (single != nullptr) {
+			m_single_index = single->index.value_or(0);
+			this->emit_singletouch(*single);
+		} else {
 			this->lift_singletouch();
-
-			// Search for a new contact to emit as singletouch events.
-			for (const contacts::Contact<f64> &contact : contacts) {
-				// Ignore contacts without an index
-				if (!contact.index.has_value())
-					continue;
-
-				const usize index = contact.index.value();
-
-				if (index == m_single_index)
-					continue;
-
-				if (!contact.valid.value_or(true))
-					continue;
-
-				m_single_index = index;
-				return;
-			}
 		}
 	}
 
