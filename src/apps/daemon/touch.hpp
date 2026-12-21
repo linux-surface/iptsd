@@ -273,7 +273,7 @@ private:
 
 		const auto now = std::chrono::steady_clock::now();
 
-		if (this->contains_palm(contacts)) {
+		if (contains_palm(contacts)) {
 			m_last_palm = now;
 			return true;
 		}
