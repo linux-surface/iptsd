@@ -17,6 +17,7 @@
 #include <linux/input-event-codes.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <iterator>
 #include <memory>
@@ -52,6 +53,12 @@ private:
 
 	// Whether all inputs will be lifted once a palm is registered.
 	bool m_disable_on_palm = false;
+
+	// How long (in milliseconds) inputs stay blocked after the last registered palm.
+	f64 m_palm_holdoff = 0;
+
+	// The last time a palm was registered.
+	std::optional<std::chrono::steady_clock::time_point> m_last_palm = std::nullopt;
 
 	// The indices of the contacts in the current frame.
 	std::set<usize> m_current {};
@@ -99,11 +106,13 @@ public:
 
 			m_overshoot = config.touchpad_overshoot;
 			m_disable_on_palm = config.touchpad_disable_on_palm;
+			m_palm_holdoff = config.touchpad_disable_on_palm_holdoff;
 		} else {
 			m_uinput->set_propbit(INPUT_PROP_DIRECT);
 
 			m_overshoot = config.touchscreen_overshoot;
 			m_disable_on_palm = config.touchscreen_disable_on_palm;
+			m_palm_holdoff = config.touchscreen_disable_on_palm_holdoff;
 		}
 
 		const f64 diag = std::hypot(config.width, config.height);
@@ -243,19 +252,44 @@ private:
 	}
 
 	/*!
+	 * Checks if any of the contacts was registered as a palm.
+	 *
+	 * @param[in] contacts All currently active contacts.
+	 * @return true if at least one contact is invalid.
+	 */
+	[[nodiscard]] static bool contains_palm(const std::vector<contacts::Contact<f64>> &contacts)
+	{
+		return std::any_of(contacts.cbegin(), contacts.cend(), [&](const auto &c) {
+			return !c.valid.value_or(true);
+		});
+	}
+
+	/*!
 	 * Checks if the touch device should be disabled because of a palm.
 	 *
 	 * @param[in] contacts All currently active contacts.
 	 * @return true if all contacts should be lifted.
 	 */
-	[[nodiscard]] bool is_blocked(const std::vector<contacts::Contact<f64>> &contacts) const
+	[[nodiscard]] bool is_blocked(const std::vector<contacts::Contact<f64>> &contacts)
 	{
 		if (!m_disable_on_palm)
 			return false;
 
-		return std::any_of(contacts.cbegin(), contacts.cend(), [&](const auto &c) {
-			return !c.valid.value_or(true);
-		});
+		const auto now = std::chrono::steady_clock::now();
+
+		if (contains_palm(contacts)) {
+			m_last_palm = now;
+			return true;
+		}
+
+		// Keep blocking for a while after the last palm, so that remains of a palm that
+		// briefly dropped below the detection threshold are not reported as touches.
+		if (m_palm_holdoff <= 0 || !m_last_palm.has_value())
+			return false;
+
+		const std::chrono::duration<f64, std::milli> elapsed = now - m_last_palm.value();
+
+		return elapsed.count() < m_palm_holdoff;
 	}
 
 	/*!
