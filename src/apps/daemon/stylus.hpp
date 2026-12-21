@@ -39,6 +39,48 @@ private:
 	// The last known state of the stylus.
 	ipts::samples::Stylus m_last;
 
+	// Debounces a flag: a flip only counts once it has been seen in 2
+	// consecutive updates. Single-frame flickers (common with third-party
+	// MPP pens) are ignored entirely.
+	struct DebouncedFlag {
+		bool stable = false;
+		bool candidate = false;
+		u32 count = 0;
+
+		bool update(bool input)
+		{
+			if (input == stable) {
+				candidate = input;
+				count = 0;
+				return stable;
+			}
+
+			if (input == candidate) {
+				count++;
+			} else {
+				candidate = input;
+				count = 1;
+			}
+
+			if (count >= 2) {
+				stable = input;
+				count = 0;
+			}
+
+			return stable;
+		}
+
+		void reset(bool input)
+		{
+			stable = input;
+			candidate = input;
+			count = 0;
+		}
+	};
+
+	DebouncedFlag m_rubber;
+	DebouncedFlag m_button;
+
 public:
 	StylusDevice(const core::Config &config, const core::DeviceInfo &info)
 	{
@@ -81,10 +123,34 @@ public:
 	 */
 	void update(const ipts::samples::Stylus &data)
 	{
+		const bool was_in_proximity = m_last.proximity;
 		m_active = data.proximity;
 
+		bool rubber = false;
+		bool button = false;
+
+		if (!data.proximity) {
+			// Nothing is active, drop any pending debounce state.
+			m_rubber.reset(false);
+			m_button.reset(false);
+		} else if (!was_in_proximity) {
+			// Entering proximity: start from the incoming state instead of
+			// the stale state from before the pen left. Otherwise flipping
+			// to the eraser end off-screen would first report a pen frame
+			// and then lift for a frame before switching tools.
+			m_rubber.reset(data.rubber);
+			m_button.reset(data.button);
+			rubber = m_rubber.stable;
+			button = m_button.stable;
+		} else {
+			rubber = m_rubber.update(data.rubber);
+			button = m_button.update(data.button);
+		}
+
 		// Switching tools within one frame causes issues, lift the stylus for one frame.
-		if (m_last.rubber != data.rubber)
+		// Do not do this when the pen just entered proximity, the tool was
+		// already selected by the reset above.
+		if (was_in_proximity && rubber != m_last.rubber)
 			m_active = false;
 
 		if (m_active) {
@@ -95,9 +161,9 @@ public:
 			const i32 pressure = casts::to<i32>(std::round(data.pressure * MAX_P));
 
 			m_uinput->emit(EV_KEY, BTN_TOUCH, data.contact ? 1 : 0);
-			m_uinput->emit(EV_KEY, BTN_TOOL_PEN, !data.rubber ? 1 : 0);
-			m_uinput->emit(EV_KEY, BTN_TOOL_RUBBER, data.rubber ? 1 : 0);
-			m_uinput->emit(EV_KEY, BTN_STYLUS, data.button ? 1 : 0);
+			m_uinput->emit(EV_KEY, BTN_TOOL_PEN, !rubber ? 1 : 0);
+			m_uinput->emit(EV_KEY, BTN_TOOL_RUBBER, rubber ? 1 : 0);
+			m_uinput->emit(EV_KEY, BTN_STYLUS, button ? 1 : 0);
 
 			m_uinput->emit(EV_ABS, ABS_X, x);
 			m_uinput->emit(EV_ABS, ABS_Y, y);
@@ -111,6 +177,11 @@ public:
 		}
 
 		m_last = data;
+
+		// Store the debounced states so that the lift-on-tool-switch
+		// comparison above only fires on committed flips.
+		m_last.rubber = rubber;
+		m_last.button = button;
 
 		this->sync();
 	}
