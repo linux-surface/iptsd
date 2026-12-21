@@ -62,9 +62,20 @@ public:
 	usize dft_position_min_mag = 2000;
 	f64 dft_position_exp = -0.7;
 	usize dft_button_min_mag = 1000;
+	// Minimum normalized alignment between the position and button signal
+	// (val / (|P| * |B|), in the range [-1, 1]) required to decide between
+	// eraser (positive) and side button (negative). Frames below this
+	// threshold keep the previous state. A value of 0 reduces this to the
+	// old sign-only decision.
+	f64 dft_button_min_ratio = 0.5;
 	usize dft_freq_min_mag = 10000;
 	usize dft_tilt_min_mag = 10000;
 	usize dft_mpp2_button_min_mag = 50000;
+	// Minimum relative difference between the two MPP v2 button magnitudes,
+	// |mag_4 - mag_5| / (mag_4 + mag_5), required to decide whether a button
+	// is held. Frames below this threshold stay undecided. A value of 0
+	// restores the old behavior of picking whichever magnitude is larger.
+	f64 dft_mpp2_button_min_ratio = 0.2;
 	usize dft_mpp2_contact_min_mag = 50000;
 	f64 dft_tilt_distance = 0.6;
 	bool dft_allow_split_events = false;

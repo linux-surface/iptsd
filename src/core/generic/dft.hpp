@@ -202,27 +202,53 @@ private:
 		if (!m_group.has_value() || m_group != dft.group)
 			return;
 
-		bool button = false;
-		bool rubber = false;
+		const bool signal_present = dft.x[0].magnitude > m_config.dft_button_min_mag &&
+		                            dft.y[0].magnitude > m_config.dft_button_min_mag;
 
 		// If mppv2 has decided on a button state use that, else use the magnitude decision.
-		if (m_mppv2_button_or_eraser.value_or(
-			    dft.x[0].magnitude > m_config.dft_button_min_mag &&
-			    dft.y[0].magnitude > m_config.dft_button_min_mag)) {
-			const i32 real = dft.x[0].real[ipts::protocol::dft::NUM_COMPONENTS / 2] +
-			                 dft.y[0].real[ipts::protocol::dft::NUM_COMPONENTS / 2];
-			const i32 imag = dft.x[0].imag[ipts::protocol::dft::NUM_COMPONENTS / 2] +
-			                 dft.y[0].imag[ipts::protocol::dft::NUM_COMPONENTS / 2];
+		const bool active = m_mppv2_button_or_eraser.value_or(signal_present);
 
-			// same phase as position signal = eraser, opposite phase = button
-			const i32 val = (m_real * real) + (m_imag * imag);
-
-			button = val < 0;
-			rubber = val > 0;
+		if (!active) {
+			m_stylus.button = false;
+			m_stylus.rubber = false;
+			return;
 		}
 
-		m_stylus.button = button;
-		m_stylus.rubber = rubber;
+		// The MPP v2 frame can claim a button press while the button window
+		// itself only contains noise (e.g. single-frame glitches). The phase
+		// relation is meaningless then, so keep the previous state.
+		if (!signal_present)
+			return;
+
+		const i32 real = dft.x[0].real[ipts::protocol::dft::NUM_COMPONENTS / 2] +
+		                 dft.y[0].real[ipts::protocol::dft::NUM_COMPONENTS / 2];
+		const i32 imag = dft.x[0].imag[ipts::protocol::dft::NUM_COMPONENTS / 2] +
+		                 dft.y[0].imag[ipts::protocol::dft::NUM_COMPONENTS / 2];
+
+		const f64 p_mag = std::hypot(casts::to<f64>(m_real), casts::to<f64>(m_imag));
+		const f64 b_mag = std::hypot(casts::to<f64>(real), casts::to<f64>(imag));
+		const f64 product = p_mag * b_mag;
+
+		if (product <= 0)
+			return;
+
+		// Compare the two signals as vectors: the dot product is their
+		// alignment multiplied by both magnitudes, so dividing by the
+		// product yields cos(phase difference) in [-1, 1].
+		const f64 val = casts::to<f64>(m_real) * casts::to<f64>(real) +
+		                casts::to<f64>(m_imag) * casts::to<f64>(imag);
+		const f64 ratio = val / product;
+
+		// Same phase as position signal = eraser, opposite phase = button.
+		// Only decide when the alignment is clear; ambiguous frames keep
+		// the previous state instead of flipping on noise.
+		if (ratio > m_config.dft_button_min_ratio) {
+			m_stylus.rubber = true;
+			m_stylus.button = false;
+		} else if (ratio < -m_config.dft_button_min_ratio) {
+			m_stylus.rubber = false;
+			m_stylus.button = true;
+		}
 	}
 
 	/*!
@@ -276,6 +302,15 @@ private:
 			// Not enough signal to make a decision.
 			return;
 		}
+
+		const f64 sum = casts::to<f64>(mag_4) + casts::to<f64>(mag_5);
+		const f64 diff = std::fabs(casts::to<f64>(mag_4) - casts::to<f64>(mag_5));
+		const f64 ratio = sum > 0 ? diff / sum : 0;
+
+		// Require one magnitude to be clearly larger than the other. If the
+		// two are close, noise decides which one wins, so stay undecided.
+		if (ratio < m_config.dft_mpp2_button_min_ratio)
+			return;
 
 		// One of them is above the threshold, if 5 is higher than 4, button
 		// is held.

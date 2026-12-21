@@ -185,11 +185,13 @@ private:
 		this->get(ini, "DFT", "PositionMinMag", m_config.dft_position_min_mag);
 		this->get(ini, "DFT", "PositionExp", m_config.dft_position_exp);
 		this->get(ini, "DFT", "ButtonMinMag", m_config.dft_button_min_mag);
+		this->get(ini, "DFT", "ButtonMinRatio", m_config.dft_button_min_ratio);
 		this->get(ini, "DFT", "FreqMinMag", m_config.dft_freq_min_mag);
 		this->get(ini, "DFT", "TiltMinMag", m_config.dft_tilt_min_mag);
 		this->get(ini, "DFT", "TiltDistance", m_config.dft_tilt_distance);
 		this->get(ini, "DFT", "Mpp2ContactMinMag", m_config.dft_mpp2_contact_min_mag);
 		this->get(ini, "DFT", "Mpp2ButtonMinMag", m_config.dft_mpp2_button_min_mag);
+		this->get(ini, "DFT", "Mpp2ButtonMinRatio", m_config.dft_mpp2_button_min_ratio);
 		this->get(ini, "DFT", "AllowSplitEvents", m_config.dft_allow_split_events);
 
 		// Legacy options that are kept for compatibility
