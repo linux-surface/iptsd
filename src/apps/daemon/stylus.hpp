@@ -39,17 +39,47 @@ private:
 	// The last known state of the stylus.
 	ipts::samples::Stylus m_last;
 
-	// Debounce state for the rubber (eraser) flag. Some pens (especially
-	// third-party MPP styli) produce single-frame flickers in the eraser /
-	// button phase detection, which must not lift the pen (see update()).
-	bool m_rubber_stable = false;
-	bool m_rubber_candidate = false;
-	u32 m_rubber_count = 0;
+	// Debounces a flag: a flip only counts once it has been seen in 2
+	// consecutive updates. Single-frame flickers (common with third-party
+	// MPP pens) are ignored entirely.
+	struct DebouncedFlag {
+		bool stable = false;
+		bool candidate = false;
+		u32 count = 0;
 
-	// Same debounce scheme for the side button flag.
-	bool m_button_stable = false;
-	bool m_button_candidate = false;
-	u32 m_button_count = 0;
+		bool update(bool input)
+		{
+			if (input == stable) {
+				candidate = input;
+				count = 0;
+				return stable;
+			}
+
+			if (input == candidate) {
+				count++;
+			} else {
+				candidate = input;
+				count = 1;
+			}
+
+			if (count >= 2) {
+				stable = input;
+				count = 0;
+			}
+
+			return stable;
+		}
+
+		void reset(bool input)
+		{
+			stable = input;
+			candidate = input;
+			count = 0;
+		}
+	};
+
+	DebouncedFlag m_rubber;
+	DebouncedFlag m_button;
 
 public:
 	StylusDevice(const core::Config &config, const core::DeviceInfo &info)
@@ -93,51 +123,35 @@ public:
 	 */
 	void update(const ipts::samples::Stylus &data)
 	{
+		const bool was_in_proximity = m_last.proximity;
 		m_active = data.proximity;
 
-		// Debounce the rubber flag: a flip only counts once it has been
-		// seen in 2 consecutive updates. Single-frame flickers (which some
-		// third-party MPP pens produce constantly, see #195) are ignored.
-		if (data.rubber != m_rubber_stable) {
-			if (data.rubber == m_rubber_candidate) {
-				m_rubber_count++;
-			} else {
-				m_rubber_candidate = data.rubber;
-				m_rubber_count = 1;
-			}
-			if (m_rubber_count >= 2) {
-				m_rubber_stable = data.rubber;
-				m_rubber_count = 0;
-			}
+		bool rubber = false;
+		bool button = false;
+
+		if (!data.proximity) {
+			// Nothing is active, drop any pending debounce state.
+			m_rubber.reset(false);
+			m_button.reset(false);
+		} else if (!was_in_proximity) {
+			// Entering proximity: start from the incoming state instead of
+			// the stale state from before the pen left. Otherwise flipping
+			// to the eraser end off-screen would first report a pen frame
+			// and then lift for a frame before switching tools.
+			m_rubber.reset(data.rubber);
+			m_button.reset(data.button);
+			rubber = m_rubber.stable;
+			button = m_button.stable;
 		} else {
-			m_rubber_candidate = data.rubber;
-			m_rubber_count = 0;
+			rubber = m_rubber.update(data.rubber);
+			button = m_button.update(data.button);
 		}
-		const bool rubber = m_rubber_stable;
 
 		// Switching tools within one frame causes issues, lift the stylus for one frame.
-		if (rubber != m_last.rubber)
+		// Do not do this when the pen just entered proximity, the tool was
+		// already selected by the reset above.
+		if (was_in_proximity && rubber != m_last.rubber)
 			m_active = false;
-
-		// Debounce the side button flag with the same scheme, so that
-		// single-frame flaps cannot reach applications either (flapping
-		// BTN_STYLUS is interpreted as clicks by some applications).
-		if (data.button != m_button_stable) {
-			if (data.button == m_button_candidate) {
-				m_button_count++;
-			} else {
-				m_button_candidate = data.button;
-				m_button_count = 1;
-			}
-			if (m_button_count >= 2) {
-				m_button_stable = data.button;
-				m_button_count = 0;
-			}
-		} else {
-			m_button_candidate = data.button;
-			m_button_count = 0;
-		}
-		const bool button = m_button_stable;
 
 		if (m_active) {
 			const Vector2<i32> tilt = calculate_tilt(data.altitude, data.azimuth);
