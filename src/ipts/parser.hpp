@@ -23,6 +23,7 @@
 
 #include <gsl/gsl>
 
+#include <algorithm>
 #include <functional>
 #include <optional>
 
@@ -49,6 +50,9 @@ private:
 	protocol::heatmap::Dimensions m_dim {};
 	// NOLINTNEXTLINE(bugprone-invalid-enum-default-initialization)
 	protocol::dft::Metadata m_dft_meta {};
+
+	// Whether the device has sent a regular button report.
+	bool m_has_button = false;
 
 public:
 	/*!
@@ -234,6 +238,9 @@ private:
 			break;
 		case protocol::report::Type::Button:
 			this->parse_button(sub);
+			break;
+		case protocol::report::Type::ForceButton:
+			this->parse_force_button(sub);
 			break;
 		default:
 			// TODO: Add handler for unknown data and wire up debug tools
@@ -462,9 +469,11 @@ private:
 	 *
 	 * @param[in] reader The chunk of data allocated to the report frame.
 	 */
-	void parse_button(Reader &reader) const
+	void parse_button(Reader &reader)
 	{
 		samples::Button button {};
+
+		m_has_button = true;
 
 		while (reader.size() > 0) {
 			const auto sample = reader.read<protocol::button::Sample>();
@@ -474,6 +483,36 @@ private:
 
 			button.active = sample.button;
 		}
+
+		if (this->on_button)
+			this->on_button(button);
+	}
+
+	/*!
+	 * Parses a button report from a touchpad that measures force.
+	 *
+	 * Devices that send regular button reports are left to those, should they send
+	 * this report as well: its layout is only known from a device that does not.
+	 *
+	 * @param[in] reader The chunk of data allocated to the report frame.
+	 */
+	void parse_force_button(Reader &reader) const
+	{
+		if (m_has_button)
+			return;
+
+		// Leave reports of an unknown layout alone.
+		if (reader.size() != sizeof(protocol::button::ForceSample))
+			return;
+
+		const auto sample = reader.read<protocol::button::ForceSample>();
+
+		samples::Button button {};
+
+		button.pressure = sample.pressure;
+		button.pressure = std::min(button.pressure / protocol::button::MAX_PRESSURE, 1.0);
+
+		button.active = sample.button;
 
 		if (this->on_button)
 			this->on_button(button);
